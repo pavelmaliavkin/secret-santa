@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Таємний Санта</title>
+<meta name="description" content="Особисте посилання для обміну подарунками.">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: one centered column. Organizer view and personal reveal view share cards. */
+  --bg: #f2f5f4; --surface: #ffffff; --ink: #16241f; --muted: #5b6b65; --line: #d5dedb;
+  --accent: #1f5c4a; --accent-ink: #ffffff; --berry: #b3263e; --ok-bg: #e3f1ea; --warn-bg: #fbe9ec;
+  --font-display: "Unbounded", "Trebuchet MS", system-ui, sans-serif;
+  --font-body: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101a17; --surface: #18262f; --ink: #e8f0ed; --muted: #9db0a9; --line: #2b3d38;
+    --accent: #5fc2a0; --accent-ink: #0d1f19; --berry: #ff7d92; --ok-bg: #173229; --warn-bg: #3a1c24;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.5; }
+main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+h1 { font-family: var(--font-display); font-weight: 600; font-size: 26px; line-height: 1.15; margin: 8px 0 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-weight: 500; font-size: 16px; margin: 0 0 4px; }
+p { margin: 0; }
+.lead { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+label { font-weight: 600; font-size: 14px; display: block; margin-bottom: 4px; }
+.hint { color: var(--muted); font-size: 13px; }
+textarea, input[type="text"] { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 10px; padding: 10px 12px; font: 400 16px var(--font-body); }
+textarea { resize: vertical; min-height: 96px; }
+textarea.names { min-height: 190px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 440px) { .row { grid-template-columns: 1fr; } }
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+.check input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--accent); }
+button { font-family: var(--font-body); }
+.btn { border: 0; border-radius: 10px; padding: 12px 16px; font-weight: 600; font-size: 16px; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
+.btn.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+.btn.small { padding: 8px 12px; font-size: 14px; }
+.btn.big { padding: 16px; font-size: 18px; }
+.btn:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid var(--berry); outline-offset: 2px; }
+.msg { border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.msg.error { background: var(--warn-bg); color: var(--berry); }
+.people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.person { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.person-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.person-name { font-weight: 600; overflow-wrap: anywhere; }
+.person textarea { min-height: 150px; font-size: 14px; }
+.center { text-align: center; padding: 24px 16px; }
+.reveal-name { font-family: var(--font-display); font-weight: 600; font-size: 30px; color: var(--berry); overflow-wrap: anywhere; margin: 6px 0 12px; }
+@media (prefers-reduced-motion: no-preference) { .btn { transition: opacity .15s; } .btn:active { opacity: .8; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+  var STORE = "secret-santa-static-v1";
+  var app = document.getElementById("app");
+  var enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true });
+
+  function h(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === "text") e.textContent = attrs[k]; else if (k === "class") e.className = attrs[k];
+      else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+  function main(kids) { app.innerHTML = ""; app.appendChild(h("main", {}, kids)); }
+  function title(lead) { return h("div", {}, [h("h1", { text: "Таємний Санта" }), h("p", { class: "lead", text: lead })]); }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  /* payload in the link: base64url of JSON {g: giver, r: receiver, b: budget, d: date} */
+  function pack(obj) {
+    var bytes = enc.encode(JSON.stringify(obj)), s = "";
+    bytes.forEach(function (b) { s += String.fromCharCode(b); });
+    return "s" + btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function unpack(str) {
+    try {
+      var b = str.slice(1).replace(/-/g, "+").replace(/_/g, "/"); while (b.length % 4) b += "=";
+      var s = atob(b), a = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+      var o = JSON.parse(dec.decode(a));
+      return o && typeof o.g === "string" && typeof o.r === "string" ? o : null;
+    } catch (e) { return null; }
+  }
+  function fnv(s) { var x = 2166136261; for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(16); }
+
+  /* draw */
+  function lines(t) { return t.split("\n").map(function (s) { return s.trim(); }).filter(Boolean); }
+  function shuffle(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function runDraw(namesText, exclText, noswap) {
+    var names = lines(namesText), low = names.map(function (n) { return n.toLowerCase(); });
+    if (names.length < 3) return { error: "Потрібно щонайменше троє учасників." };
+    var dup = names.find(function (n, i) { return low.indexOf(n.toLowerCase()) !== i; });
+    if (dup) return { error: "Ім'я «" + dup + "» повторюється. Додайте до одного з них літеру чи прізвище." };
+    var ex = {}, bad = [];
+    lines(exclText).forEach(function (line) {
+      var p = line.split(/\s+[-–—+]\s+/);
+      var a = p.length === 2 && names.find(function (n) { return n.toLowerCase() === p[0].trim().toLowerCase(); });
+      var b = p.length === 2 && names.find(function (n) { return n.toLowerCase() === p[1].trim().toLowerCase(); });
+      if (!a || !b) { bad.push(line); return; }
+      ex[a + "|" + b] = true; ex[b + "|" + a] = true;
+    });
+    if (bad.length) return { error: "Не розумію рядок «" + bad[0] + "». Імена мають точно збігатися зі списком, між ними дефіс із пробілами." };
+    for (var t = 0; t < 5000; t++) {
+      var recv = shuffle(names), ok = true, map = {};
+      for (var i = 0; i < names.length && ok; i++) { if (recv[i] === names[i] || ex[names[i] + "|" + recv[i]]) ok = false; else map[names[i]] = recv[i]; }
+      if (ok && noswap) names.forEach(function (n) { if (map[map[n]] === n) ok = false; });
+      if (ok) return { names: names, map: map };
+    }
+    return { error: "Не вдалося розподілити з такими обмеженнями. Приберіть кілька пар або вимкніть заборону взаємних пар." };
+  }
+
+  /* organizer */
+  function baseUrl() { return location.origin + location.pathname; }
+  function messageFor(name, link, budget, date) {
+    var l = ["Привіт, " + name + "! Ти береш участь у Таємному Санті."];
+    if (budget) l.push("Бюджет подарунка: " + budget + ".");
+    if (date) l.push("Обмін подарунками: " + date + ".");
+    l.push("", "Твоє особисте посилання. Там буде ім'я того, кому ти даруєш. Воно працює один раз, тож відкривай, коли готовий запам'ятати:", link, "", "Нікому не показуй.");
+    return l.join("\n");
+  }
+  function renderOrganizer(result) {
+    var saved = {}; try { saved = JSON.parse(lsGet(STORE) || "{}") || {}; } catch (e) {}
+    var names = h("textarea", { id: "names", class: "names", spellcheck: "false" });
+    names.value = saved.names || "Паша (Pavel)\nСаша (Alessandra)\nЕмма (Emma)\nКаріна (Karina)\nТамара (Tamara)\nТаня (Tania)\nАнтоніо (Antonio)\nЛюда (Liuda)";
+    var excl = h("textarea", { id: "excl", spellcheck: "false" });
+    excl.value = saved.excl !== undefined ? saved.excl : "Паша (Pavel) - Саша (Alessandra)\nТаня (Tania) - Антоніо (Antonio)";
+    var budget = h("input", { type: "text", id: "budget", placeholder: "наприклад, до 30 євро" }); budget.value = saved.budget || "";
+    var date = h("input", { type: "text", id: "date", placeholder: "наприклад, 20 грудня" }); date.value = saved.date || "";
+    var noswap = h("input", { type: "checkbox", id: "noswap" }); noswap.checked = true;
+    var err = h("div", { class: "msg error", role: "alert", style: "display:none" });
+    var out = h("div", {});
+    var draw = h("button", { class: "btn", type: "button", text: "Провести жеребкування", onclick: function () {
+      var r = runDraw(names.value, excl.value, noswap.checked);
+      if (r.error) { err.textContent = r.error; err.style.display = "block"; out.innerHTML = ""; return; }
+      err.style.display = "none";
+      lsSet(STORE, JSON.stringify({ names: names.value, excl: excl.value, budget: budget.value, date: date.value }));
+      var b = budget.value.trim(), d = date.value.trim(), ul = h("ul", { class: "people" });
+      r.names.forEach(function (n) {
+        var link = baseUrl() + "#" + pack({ g: n, r: r.map[n], b: b, d: d });
+        var text = messageFor(n, link, b, d), li = h("li", { class: "person" }), ta = null;
+        var btn = h("button", { class: "btn small", type: "button", text: "Копіювати" });
+        btn.addEventListener("click", function () {
+          var done = function () { btn.textContent = "Скопійовано"; setTimeout(function () { btn.textContent = "Копіювати"; }, 1800); };
+          var fb = function () { if (!ta) { ta = h("textarea", { readonly: "readonly" }); li.appendChild(ta); } ta.value = text; ta.focus(); ta.select(); btn.textContent = "Скопіюйте вручну"; };
+          try { navigator.clipboard.writeText(text).then(done, fb); } catch (e) { fb(); }
+        });
+        li.appendChild(h("div", { class: "person-top" }, [h("span", { class: "person-name", text: n }), btn]));
+        ul.appendChild(li);
+      });
+      out.innerHTML = "";
+      out.appendChild(h("div", { class: "card" }, [
+        h("div", {}, [h("h2", { text: "Надішліть кожному його повідомлення" }), h("p", { class: "hint", text: "Натисніть «Копіювати» й вставте в особистий чат у WhatsApp чи Viber. Пар тут немає, ім'я захована в самому посиланні. Не закривайте сторінку, поки не розішлете все: після оновлення жеребкування буде новим." })]),
+        ul]));
+      out.scrollIntoView({ behavior: "smooth", block: "start" });
+    } });
+    main([
+      title("Введіть учасників, проведіть жеребкування й надішліть кожному його особисте посилання. Пошта не потрібна."),
+      h("div", { class: "card" }, [
+        h("div", {}, [h("label", { for: "names", text: "Учасники" }), names, h("p", { class: "hint", text: "По одному імені в рядок. Імена мають відрізнятися." })]),
+        h("div", {}, [h("label", { for: "excl", text: "Хто не може тягнути одне одного" }), excl, h("p", { class: "hint", text: "Одна пара в рядок, між іменами дефіс із пробілами. Працює в обидва боки." })]),
+        h("div", { class: "row" }, [h("div", {}, [h("label", { for: "budget", text: "Бюджет" }), budget]), h("div", {}, [h("label", { for: "date", text: "Коли обмін" }), date])]),
+        h("label", { class: "check", for: "noswap" }, [noswap, document.createTextNode("Заборонити взаємні пари (А дарує Б, і Б дарує А)")]),
+        draw, err]),
+      out]);
+  }
+
+  /* recipient */
+  function renderRecipient(payload) {
+    var o = unpack(payload), key = "santa-opened-" + fnv(payload);
+    if (!o) { main([title("Таємний Санта."), h("div", { class: "card" }, [h("p", { text: "Це посилання пошкоджене. Скопіюйте його з повідомлення повністю або попросіть організатора надіслати знову." })])]); return; }
+    if (lsGet(key)) { main([title("Посилання вже використано."), h("div", { class: "card" }, [h("p", { text: "Цей пристрій уже відкривав це посилання. Якщо ім'я не збереглося, попросіть організатора надіслати нове." })])]); return; }
+    var box = h("div", { class: "card center" });
+    var btn = h("button", { class: "btn big", type: "button", text: "Відкрити", onclick: function () {
+      lsSet(key, "1");
+      box.innerHTML = "";
+      box.appendChild(h("p", { class: "lead", text: "Привіт, " + o.g + "! Ви даруєте подарунок" }));
+      box.appendChild(h("p", { class: "reveal-name", text: o.r }));
+      var info = []; if (o.b) info.push("Бюджет: " + o.b); if (o.d) info.push("Обмін: " + o.d);
+      if (info.length) box.appendChild(h("p", { class: "hint", text: info.join(". ") + "." }));
+      box.appendChild(h("p", { class: "hint", text: "Запам'ятайте й нікому не кажіть. Після закриття посилання більше не відкриється." }));
+      box.appendChild(h("button", { class: "btn secondary small", type: "button", text: "Закрити", onclick: function () { renderRecipient(payload); } }));
+    } });
+    box.appendChild(h("p", { class: "lead", text: "Натисніть, коли готові запам'ятати ім'я. Посилання працює один раз." }));
+    box.appendChild(btn);
+    main([title("Ваш Таємний Санта."), box]);
+  }
+
+  function route() {
+    var t = (location.hash || "").replace("#", "");
+    if (/^s[A-Za-z0-9_-]{12,}$/.test(t)) renderRecipient(t); else renderOrganizer();
+  }
+  window.addEventListener("hashchange", route);
+  route();
+})();
+</script>
+</body>
+</html>
