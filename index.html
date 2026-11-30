@@ -65,7 +65,9 @@ button { font-family: var(--font-body); }
 <div id="app"></div>
 <script>
 (function () {
-  var STORE = "secret-santa-static-v1";
+  var SB_URL = "https://blrcqckdbaitejfgodsm.supabase.co";
+  var SB_KEY = "sb_publishable_bJ-dqEaDioxPMN-GDhWTcw_iyGpPwhD";
+  var STORE = "secret-santa-static-v2";
   var app = document.getElementById("app");
   var enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true });
 
@@ -82,25 +84,40 @@ button { font-family: var(--font-body); }
   function title(lead) { return h("div", {}, [h("h1", { text: "Таємний Санта" }), h("p", { class: "lead", text: lead })]); }
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
 
-  /* payload in the link: base64url of JSON {g: giver, r: receiver, b: budget, d: date} */
-  function pack(obj) {
-    var bytes = enc.encode(JSON.stringify(obj)), s = "";
-    bytes.forEach(function (b) { s += String.fromCharCode(b); });
-    return "s" + btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  /* ---------- crypto ---------- */
+  function b64e(bytes) { var s = ""; new Uint8Array(bytes).forEach(function (b) { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  function b64d(str) { str = str.replace(/-/g, "+").replace(/_/g, "/"); while (str.length % 4) str += "="; var s = atob(str), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function hex(bytes) { return Array.from(new Uint8Array(bytes)).map(function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
+  function checkOf(keyStr) { return crypto.subtle.digest("SHA-256", enc.encode("chk:" + keyStr)).then(function (d) { return hex(d).slice(0, 16); }); }
+  function seal(obj) {
+    var raw = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), keyStr = b64e(raw);
+    return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]).then(function (k) {
+      return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, k, enc.encode(JSON.stringify(obj)));
+    }).then(function (ct) {
+      var all = new Uint8Array(12 + ct.byteLength); all.set(iv, 0); all.set(new Uint8Array(ct), 12);
+      return checkOf(keyStr).then(function (chk) { return { id: hex(crypto.getRandomValues(new Uint8Array(16))), key: keyStr, chk: chk, ct: b64e(all) }; });
+    });
   }
-  function unpack(str) {
-    try {
-      var b = str.slice(1).replace(/-/g, "+").replace(/_/g, "/"); while (b.length % 4) b += "=";
-      var s = atob(b), a = new Uint8Array(s.length);
-      for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
-      var o = JSON.parse(dec.decode(a));
-      return o && typeof o.g === "string" && typeof o.r === "string" ? o : null;
-    } catch (e) { return null; }
+  function unseal(keyStr, ctStr) {
+    var all = b64d(ctStr);
+    return crypto.subtle.importKey("raw", b64d(keyStr), "AES-GCM", false, ["decrypt"]).then(function (k) {
+      return crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(0, 12) }, k, all.slice(12));
+    }).then(function (p) { return JSON.parse(dec.decode(p)); });
   }
-  function fnv(s) { var x = 2166136261; for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return (x >>> 0).toString(16); }
 
-  /* draw */
+  /* ---------- server (Supabase RPC) ---------- */
+  function rpc(fn, body) {
+    return fetch(SB_URL + "/rest/v1/rpc/" + fn, {
+      method: "POST",
+      headers: { "apikey": SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) { if (!r.ok) throw new Error("http " + r.status); return r.text(); }).then(function (t) { return t ? JSON.parse(t) : null; });
+  }
+
+  /* ---------- draw ---------- */
   function lines(t) { return t.split("\n").map(function (s) { return s.trim(); }).filter(Boolean); }
   function shuffle(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
   function runDraw(namesText, exclText, noswap) {
@@ -126,16 +143,16 @@ button { font-family: var(--font-body); }
     return { error: "Не вдалося розподілити з такими обмеженнями. Приберіть кілька пар або вимкніть заборону взаємних пар." };
   }
 
-  /* organizer */
+  /* ---------- organizer ---------- */
   function baseUrl() { return location.origin + location.pathname; }
   function messageFor(name, link, budget, date) {
     var l = ["Привіт, " + name + "! Ти береш участь у Таємному Санті."];
     if (budget) l.push("Бюджет подарунка: " + budget + ".");
     if (date) l.push("Обмін подарунками: " + date + ".");
-    l.push("", "Твоє особисте посилання. Там буде ім'я того, кому ти даруєш. Воно працює один раз, тож відкривай, коли готовий запам'ятати:", link, "", "Нікому не показуй.");
+    l.push("", "Твоє особисте посилання. Там буде ім'я того, кому ти даруєш. Воно відкривається лише один раз, тож відкривай, коли готовий запам'ятати:", link, "", "Нікому не показуй.");
     return l.join("\n");
   }
-  function renderOrganizer(result) {
+  function renderOrganizer() {
     var saved = {}; try { saved = JSON.parse(lsGet(STORE) || "{}") || {}; } catch (e) {}
     var names = h("textarea", { id: "names", class: "names", spellcheck: "false" });
     names.value = saved.names || "Паша (Pavel)\nСаша (Alessandra)\nЕмма (Emma)\nКаріна (Karina)\nТамара (Tamara)\nТаня (Tania)\nАнтоніо (Antonio)\nЛюда (Liuda)";
@@ -146,32 +163,39 @@ button { font-family: var(--font-body); }
     var noswap = h("input", { type: "checkbox", id: "noswap" }); noswap.checked = true;
     var err = h("div", { class: "msg error", role: "alert", style: "display:none" });
     var out = h("div", {});
+    function fail(t) { err.textContent = t; err.style.display = "block"; out.innerHTML = ""; }
     var draw = h("button", { class: "btn", type: "button", text: "Провести жеребкування", onclick: function () {
       var r = runDraw(names.value, excl.value, noswap.checked);
-      if (r.error) { err.textContent = r.error; err.style.display = "block"; out.innerHTML = ""; return; }
+      if (r.error) return fail(r.error);
       err.style.display = "none";
-      lsSet(STORE, JSON.stringify({ names: names.value, excl: excl.value, budget: budget.value, date: date.value }));
-      var b = budget.value.trim(), d = date.value.trim(), ul = h("ul", { class: "people" });
-      r.names.forEach(function (n) {
-        var link = baseUrl() + "#" + pack({ g: n, r: r.map[n], b: b, d: d });
-        var text = messageFor(n, link, b, d), li = h("li", { class: "person" }), ta = null;
-        var btn = h("button", { class: "btn small", type: "button", text: "Копіювати" });
-        btn.addEventListener("click", function () {
-          var done = function () { btn.textContent = "Скопійовано"; setTimeout(function () { btn.textContent = "Копіювати"; }, 1800); };
-          var fb = function () { if (!ta) { ta = h("textarea", { readonly: "readonly" }); li.appendChild(ta); } ta.value = text; ta.focus(); ta.select(); btn.textContent = "Скопіюйте вручну"; };
-          try { navigator.clipboard.writeText(text).then(done, fb); } catch (e) { fb(); }
+            lsSet(STORE, JSON.stringify({ names: names.value, excl: excl.value, budget: budget.value, date: date.value }));
+      var b = budget.value.trim(), d = date.value.trim();
+      draw.disabled = true; draw.textContent = "Зберігаю…";
+      Promise.all(r.names.map(function (n) { return seal({ g: n, r: r.map[n], b: b, d: d }).then(function (s) { s.name = n; return s; }); })).then(function (sealed) {
+        return rpc("santa_put", { items: sealed.map(function (s) { return { id: s.id, chk: s.chk, ct: s.ct }; }) }).then(function () { return sealed; });
+      }).then(function (sealed) {
+        draw.disabled = false; draw.textContent = "Провести жеребкування";
+        var ul = h("ul", { class: "people" });
+        sealed.forEach(function (s) {
+          var link = baseUrl() + "#" + s.id + "." + s.key, text = messageFor(s.name, link, b, d), li = h("li", { class: "person" }), ta = null;
+          var btn = h("button", { class: "btn small", type: "button", text: "Копіювати" });
+          btn.addEventListener("click", function () {
+            var done = function () { btn.textContent = "Скопійовано"; setTimeout(function () { btn.textContent = "Копіювати"; }, 1800); };
+            var fb = function () { if (!ta) { ta = h("textarea", { readonly: "readonly" }); li.appendChild(ta); } ta.value = text; ta.focus(); ta.select(); btn.textContent = "Скопіюйте вручну"; };
+            try { navigator.clipboard.writeText(text).then(done, fb); } catch (e) { fb(); }
+          });
+          li.appendChild(h("div", { class: "person-top" }, [h("span", { class: "person-name", text: s.name }), btn]));
+          ul.appendChild(li);
         });
-        li.appendChild(h("div", { class: "person-top" }, [h("span", { class: "person-name", text: n }), btn]));
-        ul.appendChild(li);
-      });
-      out.innerHTML = "";
-      out.appendChild(h("div", { class: "card" }, [
-        h("div", {}, [h("h2", { text: "Надішліть кожному його повідомлення" }), h("p", { class: "hint", text: "Натисніть «Копіювати» й вставте в особистий чат у WhatsApp чи Viber. Пар тут немає, ім'я захована в самому посиланні. Не закривайте сторінку, поки не розішлете все: після оновлення жеребкування буде новим." })]),
-        ul]));
-      out.scrollIntoView({ behavior: "smooth", block: "start" });
+        out.innerHTML = "";
+        out.appendChild(h("div", { class: "card" }, [
+          h("div", {}, [h("h2", { text: "Надішліть кожному його повідомлення" }), h("p", { class: "hint", text: "Натисніть «Копіювати» й вставте в особистий чат у WhatsApp чи Viber. Пар тут немає: ім'я зашифроване, а ключ лише в посиланні. Не закривайте сторінку, поки не розішлете все: після оновлення посилань уже не побачити." })]),
+          ul]));
+        out.scrollIntoView({ behavior: "smooth", block: "start" });
+      }).catch(function () { draw.disabled = false; draw.textContent = "Провести жеребкування"; fail("Не вдалося зберегти на сервері. Перевірте інтернет і спробуйте ще раз."); });
     } });
     main([
-      title("Введіть учасників, проведіть жеребкування й надішліть кожному його особисте посилання. Пошта не потрібна."),
+      title("Введіть учасників, проведіть жеребкування й надішліть кожному його особисте одноразове посилання. Пошта не потрібна."),
       h("div", { class: "card" }, [
         h("div", {}, [h("label", { for: "names", text: "Учасники" }), names, h("p", { class: "hint", text: "По одному імені в рядок. Імена мають відрізнятися." })]),
         h("div", {}, [h("label", { for: "excl", text: "Хто не може тягнути одне одного" }), excl, h("p", { class: "hint", text: "Одна пара в рядок, між іменами дефіс із пробілами. Працює в обидва боки." })]),
@@ -181,30 +205,35 @@ button { font-family: var(--font-body); }
       out]);
   }
 
-  /* recipient */
-  function renderRecipient(payload) {
-    var o = unpack(payload), key = "santa-opened-" + fnv(payload);
-    if (!o) { main([title("Таємний Санта."), h("div", { class: "card" }, [h("p", { text: "Це посилання пошкоджене. Скопіюйте його з повідомлення повністю або попросіть організатора надіслати знову." })])]); return; }
-    if (lsGet(key)) { main([title("Посилання вже використано."), h("div", { class: "card" }, [h("p", { text: "Цей пристрій уже відкривав це посилання. Якщо ім'я не збереглося, попросіть організатора надіслати нове." })])]); return; }
+  /* ---------- recipient ---------- */
+  function showResult(o) {
     var box = h("div", { class: "card center" });
+    box.appendChild(h("p", { class: "lead", text: "Привіт, " + o.g + "! Ви даруєте подарунок" }));
+    box.appendChild(h("p", { class: "reveal-name", text: o.r }));
+    var info = []; if (o.b) info.push("Бюджет: " + o.b); if (o.d) info.push("Обмін: " + o.d);
+    if (info.length) box.appendChild(h("p", { class: "hint", text: info.join(". ") + "." }));
+    box.appendChild(h("p", { class: "hint", text: "Запам'ятайте й нікому не кажіть. Це посилання вже не відкриється вдруге." }));
+    main([title("Ваш Таємний Санта."), box]);
+  }
+  function renderRecipient(id, keyStr) {
+    var cache = ssGet("santa-" + id);
+    if (cache) { try { return showResult(JSON.parse(cache)); } catch (e) {} }
+    var box = h("div", { class: "card center" }), msg = h("p", { class: "msg error", role: "alert", style: "display:none" });
     var btn = h("button", { class: "btn big", type: "button", text: "Відкрити", onclick: function () {
-      lsSet(key, "1");
-      box.innerHTML = "";
-      box.appendChild(h("p", { class: "lead", text: "Привіт, " + o.g + "! Ви даруєте подарунок" }));
-      box.appendChild(h("p", { class: "reveal-name", text: o.r }));
-      var info = []; if (o.b) info.push("Бюджет: " + o.b); if (o.d) info.push("Обмін: " + o.d);
-      if (info.length) box.appendChild(h("p", { class: "hint", text: info.join(". ") + "." }));
-      box.appendChild(h("p", { class: "hint", text: "Запам'ятайте й нікому не кажіть. Після закриття посилання більше не відкриється." }));
-      box.appendChild(h("button", { class: "btn secondary small", type: "button", text: "Закрити", onclick: function () { renderRecipient(payload); } }));
+      btn.disabled = true; btn.textContent = "Відкриваю…"; msg.style.display = "none";
+      checkOf(keyStr).then(function (chk) { return rpc("santa_open", { p_id: id, p_chk: chk }); }).then(function (ct) {
+        if (!ct) { main([title("Посилання не діє."), h("div", { class: "card" }, [h("p", { text: "Це посилання вже відкривали, або воно скопійоване не повністю. Якщо ім'я не збереглося, попросіть організатора надіслати нове." })])]); return; }
+        return unseal(keyStr, ct).then(function (o) { ssSet("santa-" + id, JSON.stringify(o)); showResult(o); });
+      }).catch(function () { btn.disabled = false; btn.textContent = "Відкрити"; msg.textContent = "Не вдалося з'єднатися. Перевірте інтернет і спробуйте ще раз."; msg.style.display = "block"; });
     } });
-    box.appendChild(h("p", { class: "lead", text: "Натисніть, коли готові запам'ятати ім'я. Посилання працює один раз." }));
-    box.appendChild(btn);
+    box.appendChild(h("p", { class: "lead", text: "Натисніть, коли готові запам'ятати ім'я. Посилання відкривається лише один раз." }));
+    box.appendChild(btn); box.appendChild(msg);
     main([title("Ваш Таємний Санта."), box]);
   }
 
   function route() {
-    var t = (location.hash || "").replace("#", "");
-    if (/^s[A-Za-z0-9_-]{12,}$/.test(t)) renderRecipient(t); else renderOrganizer();
+    var m = /^#([a-f0-9]{32})\.([A-Za-z0-9_-]{22})$/.exec(location.hash || "");
+    if (m) renderRecipient(m[1], m[2]); else renderOrganizer();
   }
   window.addEventListener("hashchange", route);
   route();
