@@ -56,6 +56,8 @@ button { font-family: var(--font-body); }
 .person-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .person-name { font-weight: 600; overflow-wrap: anywhere; }
 .person textarea { min-height: 150px; font-size: 14px; }
+.badge { font-size: 13px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.opened { background: var(--ok-bg); color: var(--ink); }
 .center { text-align: center; padding: 24px 16px; }
 .reveal-name { font-family: var(--font-display); font-weight: 600; font-size: 30px; color: var(--berry); overflow-wrap: anywhere; margin: 6px 0 12px; }
 @media (prefers-reduced-motion: no-preference) { .btn { transition: opacity .15s; } .btn:active { opacity: .8; } }
@@ -152,6 +154,48 @@ button { font-family: var(--font-body); }
     l.push("", "Твоє особисте посилання. Там буде ім'я того, кому ти даруєш. Воно відкривається лише один раз, тож відкривай, коли готовий запам'ятати:", link, "", "Нікому не показуй.");
     return l.join("\n");
   }
+  function loadSession() { try { return JSON.parse(lsGet(STORE + "-session") || "null"); } catch (e) { return null; } }
+  function renderSession(out, sess) {
+    var statusEl = {}, resetBtn = {}, note = h("p", { class: "hint", text: "" });
+    var ul = h("ul", { class: "people" });
+    function refresh() {
+      note.textContent = "Оновлюю статуси…";
+      rpc("santa_status", { p_adm: sess.adm }).then(function (rows) {
+        var m = {}; (rows || []).forEach(function (r) { m[r.id] = r.opened; });
+        sess.people.forEach(function (p) {
+          var st = m[p.id];
+          statusEl[p.id].textContent = st === undefined ? "немає на сервері" : st ? "відкрито" : "не відкрито";
+          statusEl[p.id].className = "badge" + (st ? " opened" : "");
+          resetBtn[p.id].disabled = !st;
+        });
+        note.textContent = "";
+      }).catch(function () { note.textContent = "Не вдалося оновити статуси."; });
+    }
+    sess.people.forEach(function (p) {
+      var link = baseUrl() + "#" + p.id + "." + p.key, text = messageFor(p.name, link, sess.b, sess.d), li = h("li", { class: "person" }), ta = null;
+      var copy = h("button", { class: "btn small", type: "button", text: "Копіювати" });
+      copy.addEventListener("click", function () {
+        var done = function () { copy.textContent = "Скопійовано"; setTimeout(function () { copy.textContent = "Копіювати"; }, 1800); };
+        var fb = function () { if (!ta) { ta = h("textarea", { readonly: "readonly" }); li.appendChild(ta); } ta.value = text; ta.focus(); ta.select(); copy.textContent = "Скопіюйте вручну"; };
+        try { navigator.clipboard.writeText(text).then(done, fb); } catch (e) { fb(); }
+      });
+      statusEl[p.id] = h("span", { class: "badge", text: "…" });
+      resetBtn[p.id] = h("button", { class: "btn small secondary", type: "button", text: "Дозволити відкрити ще раз", disabled: "disabled" });
+      resetBtn[p.id].addEventListener("click", function () {
+        resetBtn[p.id].disabled = true;
+        rpc("santa_reset", { p_id: p.id, p_adm: sess.adm }).then(refresh).catch(function () { note.textContent = "Не вдалося скинути."; });
+      });
+      li.appendChild(h("div", { class: "person-top" }, [h("span", { class: "person-name", text: p.name }), statusEl[p.id]]));
+      li.appendChild(h("div", { class: "person-top" }, [copy, resetBtn[p.id]]));
+      ul.appendChild(li);
+    });
+    out.innerHTML = "";
+    out.appendChild(h("div", { class: "card" }, [
+      h("div", {}, [h("h2", { text: "Надішліть кожному його повідомлення" }), h("p", { class: "hint", text: "Натисніть «Копіювати» й вставте в особистий чат у WhatsApp чи Viber. Пар тут немає: ім'я зашифроване, а ключ лише в посиланні. Якщо хтось відкрив посилання й не запам'ятав ім'я, натисніть «Дозволити відкрити ще раз». Керувати посиланнями можна лише з цього браузера." })]),
+      h("button", { class: "btn secondary small", type: "button", text: "Оновити статуси", onclick: refresh }),
+      note, ul]));
+    refresh();
+  }
   function renderOrganizer() {
     var saved = {}; try { saved = JSON.parse(lsGet(STORE) || "{}") || {}; } catch (e) {}
     var names = h("textarea", { id: "names", class: "names", spellcheck: "false" });
@@ -163,34 +207,25 @@ button { font-family: var(--font-body); }
     var noswap = h("input", { type: "checkbox", id: "noswap" }); noswap.checked = true;
     var err = h("div", { class: "msg error", role: "alert", style: "display:none" });
     var out = h("div", {});
-    function fail(t) { err.textContent = t; err.style.display = "block"; out.innerHTML = ""; }
+    function fail(t) { err.textContent = t; err.style.display = "block"; }
     var draw = h("button", { class: "btn", type: "button", text: "Провести жеребкування", onclick: function () {
       var r = runDraw(names.value, excl.value, noswap.checked);
       if (r.error) return fail(r.error);
+      var old = loadSession();
+      if (old && !confirm("Нове жеребкування зробить усі попередні посилання недійсними. Продовжити?")) return;
       err.style.display = "none";
-            lsSet(STORE, JSON.stringify({ names: names.value, excl: excl.value, budget: budget.value, date: date.value }));
+      lsSet(STORE, JSON.stringify({ names: names.value, excl: excl.value, budget: budget.value, date: date.value }));
       var b = budget.value.trim(), d = date.value.trim();
+      var adm = hex(crypto.getRandomValues(new Uint8Array(16)));
       draw.disabled = true; draw.textContent = "Зберігаю…";
       Promise.all(r.names.map(function (n) { return seal({ g: n, r: r.map[n], b: b, d: d }).then(function (s) { s.name = n; return s; }); })).then(function (sealed) {
-        return rpc("santa_put", { items: sealed.map(function (s) { return { id: s.id, chk: s.chk, ct: s.ct }; }) }).then(function () { return sealed; });
+        return rpc("santa_put", { items: sealed.map(function (s) { return { id: s.id, chk: s.chk, ct: s.ct }; }), p_adm: adm }).then(function () { return sealed; });
       }).then(function (sealed) {
         draw.disabled = false; draw.textContent = "Провести жеребкування";
-        var ul = h("ul", { class: "people" });
-        sealed.forEach(function (s) {
-          var link = baseUrl() + "#" + s.id + "." + s.key, text = messageFor(s.name, link, b, d), li = h("li", { class: "person" }), ta = null;
-          var btn = h("button", { class: "btn small", type: "button", text: "Копіювати" });
-          btn.addEventListener("click", function () {
-            var done = function () { btn.textContent = "Скопійовано"; setTimeout(function () { btn.textContent = "Копіювати"; }, 1800); };
-            var fb = function () { if (!ta) { ta = h("textarea", { readonly: "readonly" }); li.appendChild(ta); } ta.value = text; ta.focus(); ta.select(); btn.textContent = "Скопіюйте вручну"; };
-            try { navigator.clipboard.writeText(text).then(done, fb); } catch (e) { fb(); }
-          });
-          li.appendChild(h("div", { class: "person-top" }, [h("span", { class: "person-name", text: s.name }), btn]));
-          ul.appendChild(li);
-        });
-        out.innerHTML = "";
-        out.appendChild(h("div", { class: "card" }, [
-          h("div", {}, [h("h2", { text: "Надішліть кожному його повідомлення" }), h("p", { class: "hint", text: "Натисніть «Копіювати» й вставте в особистий чат у WhatsApp чи Viber. Пар тут немає: ім'я зашифроване, а ключ лише в посиланні. Не закривайте сторінку, поки не розішлете все: після оновлення посилань уже не побачити." })]),
-          ul]));
+        var sess = { adm: adm, b: b, d: d, people: sealed.map(function (s) { return { name: s.name, id: s.id, key: s.key }; }) };
+        lsSet(STORE + "-session", JSON.stringify(sess));
+        if (old && old.adm) rpc("santa_clear", { p_adm: old.adm }).catch(function () {});
+        renderSession(out, sess);
         out.scrollIntoView({ behavior: "smooth", block: "start" });
       }).catch(function () { draw.disabled = false; draw.textContent = "Провести жеребкування"; fail("Не вдалося зберегти на сервері. Перевірте інтернет і спробуйте ще раз."); });
     } });
@@ -203,6 +238,8 @@ button { font-family: var(--font-body); }
         h("label", { class: "check", for: "noswap" }, [noswap, document.createTextNode("Заборонити взаємні пари (А дарує Б, і Б дарує А)")]),
         draw, err]),
       out]);
+    var sess = loadSession();
+    if (sess && sess.people) renderSession(out, sess);
   }
 
   /* ---------- recipient ---------- */
